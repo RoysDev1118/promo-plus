@@ -1,20 +1,192 @@
-const APP_VERSION = 'v3.2.0';
+const APP_VERSION = 'v3.3.0';
 
 // ВСТАВЬТЕ ВАШИ ДАННЫЕ SUPABASE НИЖЕ:
 const SUPABASE_URL = 'https://wpqbevoyunmsjnnpgous.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_-dyZ6i8DYYOVKOK6tE1fIw_Glu_KqEF';
+const GAS_PROXY_URL = 'https://script.google.com/macros/s/AKfycbyLr2C5dvpuUMtb1HQAsGUw-BeFkEYNCIrWIhIXP1FM3AUHJzlujs4ijRmAhk_ZOIYL1A/exec';
 
 const SECTIONS = [
   { id: 'sets', title: 'Подарочные наборы', icon: '🎁', type: 'sets', active: true },
   { id: 'rim', title: 'РИМ', icon: '📢', type: 'rim', active: true },
+  { id: 'souvenirs', title: 'Сувенирка', icon: '🎗️', type: 'souvenirs', active: true, adminOnly: true },
   { id: 'gum', title: 'ГумПомощь', icon: '🤝', type: 'gum', active: true, adminOnly: true },
   { id: 'soon', title: 'Скоро: новый раздел', icon: '✨', type: 'basic', active: false }
 ];
 
 const ITEM_GROUPS = ['ЗП', 'ЗЩ', 'ОПР', 'ЗН', 'ОСВ', 'Другое'];
 
-const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+function setRouteBadge(route) {
+  const badge = document.getElementById('routeBadge');
+  if (!badge) return;
+  badge.style.display = 'inline-flex';
+  badge.classList.remove('is-direct', 'is-proxy');
+  if (route === 'direct') {
+    badge.textContent = '⚡';
+    badge.title = 'Прямое соединение с сервером';
+    badge.classList.add('is-direct');
+  } else {
+    badge.textContent = '🛡️';
+    badge.title = 'Соединение через резервный прокси';
+    badge.classList.add('is-proxy');
+  }
+}
 
+function getHeaderValue(headers, targetName) {
+  if (!headers) return '';
+  const lower = targetName.toLowerCase();
+  if (typeof headers.get === 'function') {
+    return headers.get(targetName) || headers.get(lower) || '';
+  }
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower) return v;
+  }
+  return '';
+}
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function hybridSupabaseFetch(input, init = {}) {
+  const url = typeof input === 'string' ? input : input.url;
+  const method = (init.method || (typeof input !== 'string' ? input.method : 'GET') || 'GET').toUpperCase();
+  const headers = init.headers || (typeof input !== 'string' ? input.headers : {});
+
+  // Подготовка тела запроса заранее, чтобы не потерять поток при переходе с direct на proxy
+  let rawBody = init.body || null;
+  let bodyBuffer = null;
+  if (rawBody && method !== 'GET' && method !== 'HEAD') {
+    if (rawBody instanceof Blob) {
+      bodyBuffer = await rawBody.arrayBuffer();
+    } else if (rawBody instanceof ArrayBuffer) {
+      bodyBuffer = rawBody;
+    } else if (ArrayBuffer.isView(rawBody)) {
+      bodyBuffer = rawBody.buffer;
+    }
+  }
+
+  // 1. Быстрая прямая попытка (1.2 сек)
+  const directCtrl = new AbortController();
+  const directTimer = setTimeout(() => directCtrl.abort(), 1200);
+  try {
+    const directRes = await fetch(url, {
+      ...init,
+      method,
+      headers,
+      body: bodyBuffer ? bodyBuffer : rawBody,
+      signal: directCtrl.signal
+    });
+    clearTimeout(directTimer);
+    setRouteBadge('direct');
+    return directRes;
+  } catch (_) {
+    clearTimeout(directTimer);
+  }
+
+  // 2. Резервный канал через Google Apps Script
+  if (!GAS_PROXY_URL || GAS_PROXY_URL.includes('ВСТАВЬТЕ_СЮДА')) {
+    throw new Error('Прямой доступ недоступен, а прокси Google не настроен.');
+  }
+
+  const path = url.replace(SUPABASE_URL, '');
+  const prefer = getHeaderValue(headers, 'Prefer');
+  const auth = getHeaderValue(headers, 'Authorization');
+  const ct = getHeaderValue(headers, 'Content-Type') || (rawBody instanceof Blob && rawBody.type ? rawBody.type : 'application/json');
+
+  let payloadStr = null;
+  let isBase64 = false;
+
+  if (bodyBuffer) {
+    payloadStr = arrayBufferToBase64(bodyBuffer);
+    isBase64 = true;
+  } else if (typeof rawBody === 'string') {
+    payloadStr = rawBody;
+  }
+
+  const params = new URLSearchParams();
+  params.set('path', path);
+  params.set('method', method);
+  if (prefer) params.set('prefer', prefer);
+  if (auth) params.set('auth', auth);
+  if (ct) params.set('ct', ct);
+  if (isBase64) params.set('isBase64', '1');
+
+  const proxyUrl = `${GAS_PROXY_URL}?${params.toString()}`;
+  const proxyInit = {
+    method: method === 'GET' ? 'GET' : 'POST',
+    redirect: 'follow'
+  };
+
+  if (proxyInit.method === 'POST' && payloadStr !== null) {
+    proxyInit.headers = { 'Content-Type': 'text/plain;charset=utf-8' };
+    proxyInit.body = payloadStr;
+  }
+
+  const proxyCtrl = new AbortController();
+  const proxyTimer = setTimeout(() => proxyCtrl.abort(), 20000);
+  try {
+    const res = await fetch(proxyUrl, { ...proxyInit, signal: proxyCtrl.signal });
+    clearTimeout(proxyTimer);
+    const text = await res.text();
+
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch (_) {}
+
+    setRouteBadge('proxy');
+
+    if (parsed && parsed.__proxy_error) {
+      return new Response(parsed.body || '', {
+        status: parsed.status || 500,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    return new Response(text, {
+      status: res.status,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  } catch (err) {
+    clearTimeout(proxyTimer);
+    throw new Error('Нет связи с сервером ни напрямую, ни через резервный прокси.');
+  }
+}
+
+const imageProxyCache = {};
+async function handleImageProxyFallback(imgEl) {
+  if (!imgEl || imgEl.dataset.proxyTried === '1') return;
+  imgEl.dataset.proxyTried = '1';
+
+  const origSrc = imgEl.getAttribute('src') || '';
+  if (!origSrc.startsWith(SUPABASE_URL)) return;
+
+  if (imageProxyCache[origSrc]) {
+    imgEl.src = imageProxyCache[origSrc];
+    return;
+  }
+
+  if (!GAS_PROXY_URL || GAS_PROXY_URL.includes('ВСТАВЬТЕ_СЮДА')) return;
+
+  try {
+    const path = origSrc.replace(SUPABASE_URL, '');
+    const res = await fetch(`${GAS_PROXY_URL}?action=image&path=${encodeURIComponent(path)}`, { redirect: 'follow' });
+    const data = await res.json();
+    if (data && data.ok && data.dataUrl) {
+      imageProxyCache[origSrc] = data.dataUrl;
+      imgEl.src = data.dataUrl;
+      setRouteBadge('proxy');
+    }
+  } catch (_) {}
+}
+
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+  global: { fetch: hybridSupabaseFetch }
+});
 let currentUser = null;
 let currentSection = null;
 let allItems = [];
@@ -314,7 +486,7 @@ function renderCards() {
     let mediaHtml = `<div class="no-photo">Нет фото</div>`;
     if (imgs.length > 0) {
       mediaHtml = `
-        <img src="${imgs[slideIdx]}" alt="${escapeHtml(item.title)}" onclick="openLightbox('${idStr}', ${slideIdx})" />
+        <img src="${imgs[slideIdx]}" alt="${escapeHtml(item.title)}" onerror="handleImageProxyFallback(this)" onclick="openLightbox('${idStr}', ${slideIdx})" />
         ${imgs.length > 1 ? `
           <button type="button" class="gallery-arrow prev" onclick="slideCard('${idStr}', -1)">‹</button>
           <button type="button" class="gallery-arrow next" onclick="slideCard('${idStr}', 1)">›</button>
@@ -357,7 +529,7 @@ function renderCards() {
       `;
     }
 
-    const showFormatBadge = (currentSection.type === 'rim' || currentSection.type === 'gum') && item.format;
+    const showFormatBadge = (currentSection.type === 'rim' || currentSection.type === 'gum' || currentSection.type === 'souvenirs') && item.format;
     const formatHtml = showFormatBadge
       ? `<div class="format-badge">${escapeHtml(item.format)}</div>`
       : '';
@@ -470,7 +642,7 @@ function getFormatFieldValue() {
     const customInput = document.getElementById('fieldFormatCustom');
     return sel.value === '__custom__' ? (customInput.value.trim() || null) : (sel.value.trim() || null);
   }
-  if (currentSection.type === 'gum') {
+  if (currentSection.type === 'gum' || currentSection.type === 'souvenirs') {
     return document.getElementById('fieldTypeText').value.trim() || null;
   }
   return null;
@@ -479,7 +651,7 @@ function getFormatFieldValue() {
 function openEditModal(id = null) {
   const isSets = currentSection.type === 'sets';
   const isRim = currentSection.type === 'rim';
-  const isGum = currentSection.type === 'gum';
+  const isGum = currentSection.type === 'gum' || currentSection.type === 'souvenirs';
 
   document.getElementById('compositionFieldGroup').style.display = isSets ? 'block' : 'none';
   document.getElementById('formatFieldGroup').style.display = isRim ? 'block' : 'none';
@@ -568,7 +740,7 @@ function renderModalPhotoPreviews() {
 
   grid.innerHTML = items.map((item, globalIdx) => `
     <div class="preview-item">
-      <img src="${item.src}" alt="Фото" />
+      <img src="${item.src}" alt="Фото" ${item.type === 'existing' ? 'onerror="handleImageProxyFallback(this)"' : ''} />
       <button type="button" class="preview-del" onclick="removeModalPhoto('${item.type}', ${item.idx})">×</button>
       ${globalIdx === 0
         ? '<div class="preview-cover-badge">Главное</div>'
@@ -760,7 +932,10 @@ function openLightbox(itemId, startIdx = 0) {
 
 function updateLightbox() {
   resetLbZoom(false);
-  document.getElementById('lbImg').src = lbImages[lbIndex];
+  const lbImg = document.getElementById('lbImg');
+  delete lbImg.dataset.proxyTried;
+  lbImg.onerror = () => handleImageProxyFallback(lbImg);
+  lbImg.src = imageProxyCache[lbImages[lbIndex]] || lbImages[lbIndex];
   const multi = lbImages.length > 1;
   document.getElementById('lbPrev').style.display = multi ? 'block' : 'none';
   document.getElementById('lbNext').style.display = multi ? 'block' : 'none';
@@ -776,6 +951,37 @@ function stepLightbox(dir) {
 function closeLightbox() {
   document.getElementById('lightbox').classList.remove('open');
   resetLbZoom(false);
+}
+
+function printLightboxImage() {
+  const lbImg = document.getElementById('lbImg');
+  const src = lbImg ? lbImg.src : '';
+  if (!src) return;
+
+  const printWin = window.open('', '_blank');
+  if (!printWin) {
+    alert('Браузер заблокировал окно печати. Разрешите всплывающие окна для этого сайта.');
+    return;
+  }
+
+  printWin.document.write(`
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="UTF-8">
+      <title>Печать фотографии</title>
+      <style>
+        @page { margin: 10mm; }
+        body { margin: 0; display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+        img { max-width: 100%; max-height: 96vh; object-fit: contain; }
+      </style>
+    </head>
+    <body>
+      <img src="${src}" onload="setTimeout(() => { window.print(); window.close(); }, 150);" />
+    </body>
+    </html>
+  `);
+  printWin.document.close();
 }
 const lbEl = document.getElementById('lightbox');
 const lbWrap = document.getElementById('lightboxWrap');
@@ -1109,4 +1315,3 @@ function generateLabelPdf(mode) {
 }
 
 init();
-
