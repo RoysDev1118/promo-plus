@@ -14,8 +14,10 @@ const SECTIONS = [
 ];
 
 const ITEM_GROUPS = ['ЗП', 'ЗЩ', 'ОПР', 'ЗН', 'ОСВ', 'Другое'];
+let currentRouteMode = 'direct';
 
 function setRouteBadge(route) {
+  currentRouteMode = route;
   const badge = document.getElementById('routeBadge');
   if (!badge) return;
   badge.style.display = 'inline-flex';
@@ -185,6 +187,7 @@ async function handleImageProxyFallback(imgEl) {
 }
 
 function watchPendingImages(containerEl = document, timeoutMs = 1500) {
+  const effectiveDelay = (currentRouteMode === 'proxy') ? 50 : timeoutMs;
   setTimeout(() => {
     const imgs = containerEl.querySelectorAll('img[data-orig-src]');
     imgs.forEach(img => {
@@ -192,8 +195,9 @@ function watchPendingImages(containerEl = document, timeoutMs = 1500) {
         handleImageProxyFallback(img);
       }
     });
-  }, timeoutMs);
+  }, effectiveDelay);
 }
+
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   global: { fetch: hybridSupabaseFetch }
