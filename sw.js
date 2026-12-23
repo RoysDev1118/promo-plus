@@ -1,4 +1,4 @@
-const CACHE_NAME = 'promo-plus-v3.2.0';
+const CACHE_NAME = 'promo-plus-v3.3.0';
 const ASSETS = [
   './',
   './index.html',
@@ -28,7 +28,11 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
-  if (event.request.url.includes('supabase.co')) return;
+  if (
+    event.request.url.includes('supabase.co') ||
+    event.request.url.includes('google.com') ||
+    event.request.url.includes('googleusercontent.com')
+  ) return;
 
   event.respondWith(
     fetch(event.request)
