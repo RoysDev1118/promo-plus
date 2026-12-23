@@ -22,6 +22,7 @@
     v3.1.1 - Уплотнена вёрстка этикетки А5 от обрезания нижнего QR, заменён выбор формата РИМ на select со свободным вводом
     v3.1.2 - Разделены кнопки «Печать» (диалог принтера), «Поделиться» и «Скачать PDF» в окне этикеток
     v3.2.0 - Разделение на style.css и app.js, починка верстки модального окна, паллетный лист маркировки А5 («Всего ## шт.»), раздел «ГумПомощь»
+    v3.3.0 - Гибридный прокси GAS (база, авторизация, загрузка и показ фото), бейдж канала в шапке, печать фото из лайтбокса, раздел «Сувенирка»
   -->
   <meta name="theme-color" content="#1a4b84" />
   <meta name="description" content="Каталог подарочных наборов, рекламных и сопутствующих материалов" />
@@ -51,6 +52,7 @@
       <button id="authBtn" class="icon-btn" onclick="handleAuthClick()" title="Вход для администратора">
         <svg viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
       </button>
+      <span id="routeBadge" class="icon-btn route-badge" style="display:none;" title="Статус канала связи"></span>
     </div>
   </div>
 </header>
@@ -186,7 +188,8 @@
 </div>
 
 <div id="lightbox" class="lightbox" onclick="if(event.target===this || event.target.id==='lightboxWrap') closeLightbox()">
-  <button class="lb-close" onclick="closeLightbox()">&times;</button>
+  <button class="lb-print" onclick="printLightboxImage()" title="Печать фото">🖨️</button>
+  <button class="lb-close" onclick="closeLightbox()" title="Закрыть">&times;</button>
   <button class="lb-nav lb-prev" id="lbPrev" onclick="stepLightbox(-1)">‹</button>
   <div class="lightbox-img-wrap" id="lightboxWrap">
     <img id="lbImg" class="lightbox-img" src="" alt="Просмотр" />
@@ -242,6 +245,6 @@
   </div>
 </div>
 
-<script src="app.js"></script><script src="app.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
