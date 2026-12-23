@@ -162,7 +162,7 @@ async function handleImageProxyFallback(imgEl) {
   if (!imgEl || imgEl.dataset.proxyTried === '1') return;
   imgEl.dataset.proxyTried = '1';
 
-  const origSrc = imgEl.getAttribute('src') || '';
+  const origSrc = imgEl.dataset.origSrc || imgEl.getAttribute('src') || '';
   if (!origSrc.startsWith(SUPABASE_URL)) return;
 
   if (imageProxyCache[origSrc]) {
@@ -182,6 +182,17 @@ async function handleImageProxyFallback(imgEl) {
       setRouteBadge('proxy');
     }
   } catch (_) {}
+}
+
+function watchPendingImages(containerEl = document, timeoutMs = 1500) {
+  setTimeout(() => {
+    const imgs = containerEl.querySelectorAll('img[data-orig-src]');
+    imgs.forEach(img => {
+      if (img.dataset.proxyTried !== '1' && (!img.complete || img.naturalWidth === 0)) {
+        handleImageProxyFallback(img);
+      }
+    });
+  }, timeoutMs);
 }
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -485,8 +496,10 @@ function renderCards() {
 
     let mediaHtml = `<div class="no-photo">Нет фото</div>`;
     if (imgs.length > 0) {
+      const rawImgUrl = imgs[slideIdx];
+      const displayImgUrl = imageProxyCache[rawImgUrl] || rawImgUrl;
       mediaHtml = `
-        <img src="${imgs[slideIdx]}" alt="${escapeHtml(item.title)}" onerror="handleImageProxyFallback(this)" onclick="openLightbox('${idStr}', ${slideIdx})" />
+        <img src="${displayImgUrl}" data-orig-src="${rawImgUrl}" alt="${escapeHtml(item.title)}" onerror="handleImageProxyFallback(this)" onclick="openLightbox('${idStr}', ${slideIdx})" />
         ${imgs.length > 1 ? `
           <button type="button" class="gallery-arrow prev" onclick="slideCard('${idStr}', -1)">‹</button>
           <button type="button" class="gallery-arrow next" onclick="slideCard('${idStr}', 1)">›</button>
@@ -568,6 +581,7 @@ function renderCards() {
       </article>
     `;
   }).join('');
+  watchPendingImages(grid, 1500);
 }
 
 function slideCard(id, dir) {
@@ -738,9 +752,14 @@ function renderModalPhotoPreviews() {
     ...modalNewFiles.map((file, idx) => ({ type: 'new', idx, src: URL.createObjectURL(file) }))
   ];
 
-  grid.innerHTML = items.map((item, globalIdx) => `
+  grid.innerHTML = items.map((item, globalIdx) => {
+    const resolvedSrc = item.type === 'existing' ? (imageProxyCache[item.src] || item.src) : item.src;
+    return `
     <div class="preview-item">
-      <img src="${item.src}" alt="Фото" ${item.type === 'existing' ? 'onerror="handleImageProxyFallback(this)"' : ''} />
+      <img src="${resolvedSrc}" alt="Фото" ${item.type === 'existing' ? `data-orig-src="${item.src}" onerror="handleImageProxyFallback(this)"` : ''} />
+  `;
+  }).join('');
+  watchPendingImages(grid, 1500);
       <button type="button" class="preview-del" onclick="removeModalPhoto('${item.type}', ${item.idx})">×</button>
       ${globalIdx === 0
         ? '<div class="preview-cover-badge">Главное</div>'
@@ -933,9 +952,14 @@ function openLightbox(itemId, startIdx = 0) {
 function updateLightbox() {
   resetLbZoom(false);
   const lbImg = document.getElementById('lbImg');
+  const rawUrl = lbImages[lbIndex];
   delete lbImg.dataset.proxyTried;
+  lbImg.dataset.origSrc = rawUrl;
   lbImg.onerror = () => handleImageProxyFallback(lbImg);
-  lbImg.src = imageProxyCache[lbImages[lbIndex]] || lbImages[lbIndex];
+  lbImg.src = imageProxyCache[rawUrl] || rawUrl;
+  if (!imageProxyCache[rawUrl]) {
+    watchPendingImages(document.getElementById('lightboxWrap'), 1500);
+  }
   const multi = lbImages.length > 1;
   document.getElementById('lbPrev').style.display = multi ? 'block' : 'none';
   document.getElementById('lbNext').style.display = multi ? 'block' : 'none';
