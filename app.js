@@ -754,21 +754,26 @@ function renderModalPhotoPreviews() {
 
   grid.innerHTML = items.map((item, globalIdx) => {
     const resolvedSrc = item.type === 'existing' ? (imageProxyCache[item.src] || item.src) : item.src;
+    const imgAttrs = item.type === 'existing'
+      ? `data-orig-src="${item.src}" onerror="handleImageProxyFallback(this)"`
+      : '';
+
     return `
-    <div class="preview-item">
-      <img src="${resolvedSrc}" alt="Фото" ${item.type === 'existing' ? `data-orig-src="${item.src}" onerror="handleImageProxyFallback(this)"` : ''} />
-  `;
+      <div class="preview-item">
+        <img src="${resolvedSrc}" alt="Фото" ${imgAttrs} />
+        <button type="button" class="preview-del" onclick="removeModalPhoto('${item.type}', ${item.idx})">×</button>
+        ${globalIdx === 0
+          ? '<div class="preview-cover-badge">Главное</div>'
+          : (item.type === 'existing'
+              ? `<button type="button" class="preview-cover-btn" onclick="makeExistingCover(${item.idx})">На 1-е место</button>`
+              : '')}
+      </div>
+    `;
   }).join('');
+
   watchPendingImages(grid, 1500);
-      <button type="button" class="preview-del" onclick="removeModalPhoto('${item.type}', ${item.idx})">×</button>
-      ${globalIdx === 0
-        ? '<div class="preview-cover-badge">Главное</div>'
-        : (item.type === 'existing'
-            ? `<button type="button" class="preview-cover-btn" onclick="makeExistingCover(${item.idx})">На 1-е место</button>`
-            : '')}
-    </div>
-  `).join('');
 }
+
 
 function removeModalPhoto(type, idx) {
   if (type === 'existing') {
