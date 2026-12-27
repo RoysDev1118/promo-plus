@@ -1,4 +1,4 @@
-const APP_VERSION = 'v3.3.0';
+const APP_VERSION = 'v3.3.1';
 
 // ВСТАВЬТЕ ВАШИ ДАННЫЕ SUPABASE НИЖЕ:
 const SUPABASE_URL = 'https://wpqbevoyunmsjnnpgous.supabase.co';
@@ -1339,11 +1339,102 @@ function generateLabelPdf(mode) {
         pdfDoc.download(fileName);
       });
     } else {
-      alert('Функция «Поделиться» не поддерживается этим браузером. Файл будет скачан.');
+    alert('Функция «Поделиться» не поддерживается этим браузером. Файл будет скачан.');
       pdfDoc.download(fileName);
     }
   } else {
     pdfDoc.download(fileName);
+  }
+}
+
+function getFilteredStockItems() {
+  const showZero = document.getElementById('stockShowZeroCheckbox')?.checked ?? true;
+  const includeDrafts = document.getElementById('stockIncludeDraftsCheckbox')?.checked ?? false;
+
+  return allItems.filter(item => {
+    if (!includeDrafts && !item.is_published) return false;
+    const qty = Number(item.quantity) || 0;
+    if (!showZero && qty === 0) return false;
+    return true;
+  });
+}
+
+function openStockListModal() {
+  if (!currentSection) return;
+  document.getElementById('stockListModalTitle').textContent = `📋 Остатки: ${currentSection.title}`;
+  document.getElementById('stockShowZeroCheckbox').checked = true;
+  document.getElementById('stockIncludeDraftsCheckbox').checked = false;
+  renderStockListTable();
+  document.getElementById('stockListModal').classList.add('open');
+}
+
+function renderStockListTable() {
+  const tbody = document.getElementById('stockListTbody');
+  const summary = document.getElementById('stockListSummary');
+  const rows = getFilteredStockItems();
+
+  if (rows.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="3" style="text-align:center; color:var(--muted); padding:20px;">Нет позиций по выбранным фильтрам</td></tr>';
+    summary.innerHTML = '<span>Позиций: 0</span><span>Всего: 0 шт.</span>';
+    return;
+  }
+
+  let totalQty = 0;
+  tbody.innerHTML = rows.map(item => {
+    const qty = Number(item.quantity) || 0;
+    totalQty += qty;
+    const sku = item.sku ? escapeHtml(item.sku) : '—';
+    const title = escapeHtml(item.title || '');
+    const draftMark = !item.is_published ? ' 📝' : '';
+    return `
+      <tr class="${!item.is_published ? 'is-draft-row' : ''}">
+        <td class="sku-cell">${sku}</td>
+        <td>${title}${draftMark}</td>
+        <td class="num ${qty === 0 ? 'zero' : ''}">${qty}</td>
+      </tr>
+    `;
+  }).join('');
+
+  summary.innerHTML = `<span>Позиций: ${rows.length}</span><span>Всего: ${totalQty} шт.</span>`;
+}
+
+async function copyStockListToClipboard() {
+  const rows = getFilteredStockItems();
+  if (rows.length === 0) {
+    alert('Список пуст — нечего копировать.');
+    return;
+  }
+
+  const lines = [
+    ['Артикул', 'Наименование', 'Количество'].join('\t'),
+    ...rows.map(item => [
+      (item.sku || '').trim() || '—',
+      (item.title || '').trim().replace(/\s+/g, ' '),
+      Number(item.quantity) || 0
+    ].join('\t'))
+  ];
+  const text = lines.join('\n');
+
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+
+    const btn = document.getElementById('copyStockListBtn');
+    const origText = btn.textContent;
+    btn.textContent = '✅ Скопировано в буфер!';
+    setTimeout(() => { btn.textContent = origText; }, 1800);
+  } catch (err) {
+    alert('Не удалось скопировать: ' + err.message);
   }
 }
 
