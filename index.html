@@ -23,6 +23,7 @@
     v3.1.2 - Разделены кнопки «Печать» (диалог принтера), «Поделиться» и «Скачать PDF» в окне этикеток
     v3.2.0 - Разделение на style.css и app.js, починка верстки модального окна, паллетный лист маркировки А5 («Всего ## шт.»), раздел «ГумПомощь»
     v3.3.0 - Гибридный прокси GAS (база, авторизация, загрузка и показ фото), бейдж канала в шапке, печать фото из лайтбокса, раздел «Сувенирка»
+    v3.3.1 - Сервисное окно списка остатков по активному разделу (фильтр нулевых остатков и черновиков, копирование в буфер)
   -->
   <meta name="theme-color" content="#1a4b84" />
   <meta name="description" content="Каталог подарочных наборов, рекламных и сопутствующих материалов" />
@@ -78,6 +79,7 @@
         <input type="checkbox" id="onlyDraftsCheckbox" onchange="renderCards()" />
         <span>📝 Только черновики (<span id="draftsCount">0</span>)</span>
       </label>
+      <button type="button" class="service-list-btn" onclick="openStockListModal()">📋 Список остатков</button>
     </div>
 
     <div id="cardsGrid" class="grid"></div>
@@ -242,6 +244,43 @@
         <button type="button" class="submit-btn" style="background:#475569; margin-top:0;" onclick="generateLabelPdf('download')">📥 Скачать PDF</button>
       </div>
     </div>
+  </div>
+</div>
+
+<div id="stockListModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('stockListModal')">
+  <div class="modal" style="max-width:680px;">
+    <div class="modal-header">
+      <div class="modal-title" id="stockListModalTitle">📋 Список остатков</div>
+      <button class="close-btn" onclick="closeModal('stockListModal')">&times;</button>
+    </div>
+
+    <div class="stock-list-controls">
+      <label class="label-checkbox-row" style="margin:0;">
+        <input type="checkbox" id="stockShowZeroCheckbox" checked onchange="renderStockListTable()" />
+        <span>С остатком 0</span>
+      </label>
+      <label class="label-checkbox-row" style="margin:0;">
+        <input type="checkbox" id="stockIncludeDraftsCheckbox" onchange="renderStockListTable()" />
+        <span>Включая черновики</span>
+      </label>
+    </div>
+
+    <div class="stock-table-wrap">
+      <table class="stock-table">
+        <thead>
+          <tr>
+            <th>Артикул</th>
+            <th>Наименование</th>
+            <th class="num">Кол-во</th>
+          </tr>
+        </thead>
+        <tbody id="stockListTbody"></tbody>
+      </table>
+    </div>
+
+    <div id="stockListSummary" class="stock-list-summary"></div>
+
+    <button type="button" id="copyStockListBtn" class="submit-btn" style="margin-top:12px;" onclick="copyStockListToClipboard()">📋 Скопировать в буфер</button>
   </div>
 </div>
 
