@@ -24,6 +24,7 @@
     v3.2.0 - Разделение на style.css и app.js, починка верстки модального окна, паллетный лист маркировки А5 («Всего ## шт.»), раздел «ГумПомощь»
     v3.3.0 - Гибридный прокси GAS (база, авторизация, загрузка и показ фото), бейдж канала в шапке, печать фото из лайтбокса, раздел «Сувенирка»
     v3.3.1 - Сервисное окно списка остатков по активному разделу (фильтр нулевых остатков и черновиков, копирование в буфер)
+    v3.4.0 - Корзина накладной по разделу, печать PDF А4 с контролем получателя, списание остатков без ухода в минус, задел под роли доступа
   -->
   <meta name="theme-color" content="#1a4b84" />
   <meta name="description" content="Каталог подарочных наборов, рекламных и сопутствующих материалов" />
@@ -75,11 +76,16 @@
     </div>
 
     <div id="adminFilterBar" class="admin-bar" style="display:none;">
-      <label class="draft-toggle">
+      <label class="draft-toggle" id="draftToggleWrap">
         <input type="checkbox" id="onlyDraftsCheckbox" onchange="renderCards()" />
         <span>📝 Только черновики (<span id="draftsCount">0</span>)</span>
       </label>
-      <button type="button" class="service-list-btn" onclick="openStockListModal()">📋 Список остатков</button>
+      <div class="admin-bar-actions">
+        <button type="button" class="service-list-btn cart-open-btn" id="openCartBtn" onclick="openCartModal()">
+          🛒 Накладная (<span id="cartCountBadge">0</span>)
+        </button>
+        <button type="button" class="service-list-btn" onclick="openStockListModal()">📋 Список остатков</button>
+      </div>
     </div>
 
     <div id="cardsGrid" class="grid"></div>
@@ -281,6 +287,69 @@
     <div id="stockListSummary" class="stock-list-summary"></div>
 
     <button type="button" id="copyStockListBtn" class="submit-btn" style="margin-top:12px;" onclick="copyStockListToClipboard()">📋 Скопировать в буфер</button>
+  </div>
+</div>
+
+<div id="cartModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('cartModal')">
+  <div class="modal" style="max-width:740px;">
+    <div class="modal-header">
+      <div class="modal-title" id="cartModalTitle">🛒 Накладная на отгрузку</div>
+      <button class="close-btn" onclick="closeModal('cartModal')">&times;</button>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label for="waybillNumber">Номер накладной</label>
+        <input type="text" id="waybillNumber" value="0000" placeholder="0000" />
+      </div>
+      <div class="form-group">
+        <label for="waybillDate">Дата накладной</label>
+        <input type="text" id="waybillDate" placeholder="ДД.ММ.ГГГГ" />
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label>Отправитель</label>
+      <input type="text" id="waybillSender" readonly class="readonly-input" />
+    </div>
+
+    <div class="form-group">
+      <label for="waybillRecipient">Получатель <span style="color:var(--danger);">*</span></label>
+      <input type="text" id="waybillRecipient" placeholder="Укажите получателя (ФИО, подразделение, город...)" />
+    </div>
+
+    <div id="cartErrorAlert" class="cart-error-alert" style="display:none;"></div>
+
+    <div class="stock-table-wrap">
+      <table class="stock-table cart-table">
+        <thead>
+          <tr>
+            <th style="width:36px;">№</th>
+            <th>Артикул</th>
+            <th>Наименование</th>
+            <th class="num">Остаток</th>
+            <th style="width:126px; text-align:center;">Кол-во, шт.</th>
+            <th style="width:36px;"></th>
+          </tr>
+        </thead>
+        <tbody id="cartTbody"></tbody>
+      </table>
+    </div>
+
+    <div id="cartSummary" class="stock-list-summary"></div>
+
+    <div class="cart-footer-actions">
+      <button type="button" class="submit-btn btn-waybill-print" id="printWaybillBtn" onclick="printWaybillPdf()">
+        📄 Печать / PDF накладной
+      </button>
+      <button type="button" class="submit-btn btn-waybill-writeoff" id="writeOffWaybillBtn" onclick="writeOffWaybillStock()">
+        ✅ Списать со склада
+      </button>
+    </div>
+
+    <div style="margin-top:8px; text-align:right;">
+      <button type="button" class="clear-cart-link" onclick="clearCurrentCart()">🗑️ Очистить корзину</button>
+    </div>
   </div>
 </div>
 
