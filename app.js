@@ -1,4 +1,4 @@
-const APP_VERSION = 'v3.3.1';
+const APP_VERSION = 'v3.4.0';
 
 // ВСТАВЬТЕ ВАШИ ДАННЫЕ SUPABASE НИЖЕ:
 const SUPABASE_URL = 'https://wpqbevoyunmsjnnpgous.supabase.co';
@@ -241,6 +241,57 @@ function findItemById(id) {
   return allItems.find(i => String(i.id) === String(id));
 }
 
+// Задел под разделение прав доступа (администратор / сборщик накладных)
+function getUserRole() {
+  if (!currentUser) return 'guest';
+  return currentUser.app_metadata?.role || 'admin';
+}
+
+function canManageCatalog() {
+  return !!currentUser && getUserRole() === 'admin';
+}
+
+function canCreateWaybill() {
+  return !!currentUser && ['admin', 'operator', 'storekeeper'].includes(getUserRole());
+}
+
+const CART_STORAGE_KEY = 'promo_plus_waybill_carts_v1';
+
+function loadAllCarts() {
+  try {
+    return JSON.parse(localStorage.getItem(CART_STORAGE_KEY) || '{}');
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveAllCarts(carts) {
+  localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(carts));
+}
+
+function getSectionCart(sectionId = currentSection?.id) {
+  if (!sectionId) return [];
+  const carts = loadAllCarts();
+  return Array.isArray(carts[sectionId]) ? carts[sectionId] : [];
+}
+
+function setSectionCart(items, sectionId = currentSection?.id) {
+  if (!sectionId) return;
+  const carts = loadAllCarts();
+  carts[sectionId] = items;
+  saveAllCarts(carts);
+  updateCartBadge();
+}
+
+function updateCartBadge() {
+  const badge = document.getElementById('cartCountBadge');
+  const btn = document.getElementById('openCartBtn');
+  if (!badge || !btn) return;
+  const cart = getSectionCart();
+  badge.textContent = cart.length;
+  btn.classList.toggle('has-items', cart.length > 0);
+}
+
 async function init() {
   renderHub();
   const { data: { session } } = await db.auth.getSession();
@@ -373,6 +424,7 @@ function openSection(sectionId, updateHash = true) {
   document.getElementById('currentSectionTitle').textContent = `${sec.icon} ${sec.title}`;
   document.getElementById('onlyDraftsCheckbox').checked = false;
 
+  updateCartBadge();
   updateAuthUI();
   loadCards();
 }
@@ -380,12 +432,17 @@ function updateAuthUI() {
   const authBtn = document.getElementById('authBtn');
   const addBtn = document.getElementById('addCardBtn');
   const filterBar = document.getElementById('adminFilterBar');
+  const draftWrap = document.getElementById('draftToggleWrap');
+  const cartBtn = document.getElementById('openCartBtn');
 
   if (currentUser) {
     authBtn.classList.add('admin-active');
-    authBtn.title = `Администратор (${currentUser.email}) — нажмите для выхода`;
-    if (addBtn) addBtn.style.display = 'inline-flex';
-    if (filterBar) filterBar.style.display = 'flex';
+    authBtn.title = `Пользователь (${currentUser.email}) — нажмите для выхода`;
+    if (addBtn) addBtn.style.display = canManageCatalog() ? 'inline-flex' : 'none';
+    if (filterBar) filterBar.style.display = (canManageCatalog() || canCreateWaybill()) ? 'flex' : 'none';
+    if (draftWrap) draftWrap.style.display = canManageCatalog() ? 'inline-flex' : 'none';
+    if (cartBtn) cartBtn.style.display = canCreateWaybill() ? 'inline-flex' : 'none';
+    updateCartBadge();
   } else {
     authBtn.classList.remove('admin-active');
     authBtn.title = 'Вход для администратора';
@@ -551,17 +608,29 @@ function renderCards() {
       ? `<div class="format-badge">${escapeHtml(item.format)}</div>`
       : '';
 
+    const cartEntry = canCreateWaybill() ? getSectionCart().find(c => String(c.id) === idStr) : null;
+    const inCartQty = cartEntry ? Number(cartEntry.qty) || 0 : 0;
+
     const adminFooter = currentUser ? `
       <div class="card-admin-footer">
-        <div class="qty-controls">
-          <button type="button" class="qty-btn" onclick="changeQty('${idStr}', -1)">−</button>
-          <span class="qty-val">${qty}</span>
-          <button type="button" class="qty-btn" onclick="changeQty('${idStr}', 1)">+</button>
-        </div>
+        ${canManageCatalog() ? `
+          <div class="qty-controls">
+            <button type="button" class="qty-btn" onclick="changeQty('${idStr}', -1)">−</button>
+            <span class="qty-val">${qty}</span>
+            <button type="button" class="qty-btn" onclick="changeQty('${idStr}', 1)">+</button>
+          </div>
+        ` : '<div></div>'}
         <div class="admin-card-actions">
-          <button type="button" class="card-action-btn" title="Печать этикетки / маркировки" onclick="openLabelModal('${idStr}')">🏷️</button>
-          <button type="button" class="card-action-btn btn-edit" title="Редактировать" onclick="openEditModal('${idStr}')">✏️</button>
-          <button type="button" class="card-action-btn btn-del" title="Удалить" onclick="deleteCard('${idStr}')">🗑️</button>
+          ${canCreateWaybill() ? `
+            <button type="button" class="card-action-btn btn-cart-add ${inCartQty > 0 ? 'in-cart' : ''}" title="Добавить в накладную" onclick="addToCart('${idStr}')">
+              🛒${inCartQty > 0 ? `<span class="cart-in-badge">${inCartQty}</span>` : ''}
+            </button>
+          ` : ''}
+          ${canManageCatalog() ? `
+            <button type="button" class="card-action-btn" title="Печать этикетки / маркировки" onclick="openLabelModal('${idStr}')">🏷️</button>
+            <button type="button" class="card-action-btn btn-edit" title="Редактировать" onclick="openEditModal('${idStr}')">✏️</button>
+            <button type="button" class="card-action-btn btn-del" title="Удалить" onclick="deleteCard('${idStr}')">🗑️</button>
+          ` : ''}
         </div>
       </div>
     ` : '';
@@ -1435,6 +1504,379 @@ async function copyStockListToClipboard() {
     setTimeout(() => { btn.textContent = origText; }, 1800);
   } catch (err) {
     alert('Не удалось скопировать: ' + err.message);
+  }
+}
+
+function addToCart(itemId) {
+  if (!currentSection || !canCreateWaybill()) return;
+  const item = findItemById(itemId);
+  if (!item) return;
+
+  const cart = getSectionCart();
+  const idStr = String(item.id);
+  const existing = cart.find(c => String(c.id) === idStr);
+
+  if (existing) {
+    existing.qty = (Number(existing.qty) || 1) + 1;
+    existing.sku = item.sku || '';
+    existing.title = item.title || '';
+  } else {
+    cart.push({
+      id: item.id,
+      sku: item.sku || '',
+      title: item.title || '',
+      qty: 1
+    });
+  }
+
+  setSectionCart(cart);
+  renderCards();
+}
+
+function hideCartError() {
+  const box = document.getElementById('cartErrorAlert');
+  if (box) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+  }
+}
+
+function showCartError(htmlMsg) {
+  const box = document.getElementById('cartErrorAlert');
+  if (!box) return;
+  box.innerHTML = htmlMsg;
+  box.style.display = 'block';
+}
+
+function openCartModal() {
+  if (!currentSection || !canCreateWaybill()) return;
+  hideCartError();
+
+  const numInput = document.getElementById('waybillNumber');
+  if (!numInput.value.trim()) numInput.value = '0000';
+
+  const dateInput = document.getElementById('waybillDate');
+  if (!dateInput.value.trim()) {
+    dateInput.value = new Date().toLocaleDateString('ru-RU');
+  }
+
+  document.getElementById('waybillSender').value = `Склад Готовой Продукции (${currentSection.title})`;
+  document.getElementById('cartModalTitle').textContent = `🛒 Накладная: ${currentSection.title}`;
+
+  renderCartTable();
+  document.getElementById('cartModal').classList.add('open');
+}
+
+function renderCartTable() {
+  const tbody = document.getElementById('cartTbody');
+  const summary = document.getElementById('cartSummary');
+  const cart = getSectionCart();
+
+  if (cart.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--muted); padding:24px;">Корзина пуста. Добавьте позиции кнопкой 🛒 на карточках раздела.</td></tr>';
+    summary.innerHTML = '<span>Итого наименований: 0</span><span>Итого штук: 0 шт.</span>';
+    return;
+  }
+
+  let totalPieces = 0;
+  tbody.innerHTML = cart.map((entry, idx) => {
+    const idStr = String(entry.id);
+    const liveItem = findItemById(idStr);
+    const stockQty = liveItem ? (Number(liveItem.quantity) || 0) : 0;
+    const sku = liveItem ? (liveItem.sku || '') : (entry.sku || '');
+    const title = liveItem ? (liveItem.title || '') : (entry.title || '');
+    const orderQty = Math.max(1, Number(entry.qty) || 1);
+    totalPieces += orderQty;
+
+    const isOver = orderQty > stockQty;
+
+    return `
+      <tr class="${isOver ? 'cart-row-over' : ''}">
+        <td style="text-align:center; color:var(--muted);">${idx + 1}</td>
+        <td class="sku-cell">${sku ? escapeHtml(sku) : '—'}</td>
+        <td>${escapeHtml(title)}</td>
+        <td class="num ${stockQty === 0 ? 'zero' : ''}">${stockQty}</td>
+        <td style="text-align:center;">
+          <div class="cart-qty-box">
+            <button type="button" class="cart-qty-mini" onclick="stepCartQty('${idStr}', -1)">−</button>
+            <input type="number" class="cart-qty-input ${isOver ? 'is-over' : ''}" min="1" value="${orderQty}" onchange="setCartQty('${idStr}', this.value)" />
+            <button type="button" class="cart-qty-mini" onclick="stepCartQty('${idStr}', 1)">+</button>
+          </div>
+        </td>
+        <td style="text-align:center;">
+          <button type="button" class="cart-del-btn" title="Убрать из накладной" onclick="removeCartItem('${idStr}')">×</button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  summary.innerHTML = `<span>Итого наименований: ${cart.length}</span><span>Итого штук: ${totalPieces} шт.</span>`;
+}
+
+function stepCartQty(itemId, delta) {
+  const cart = getSectionCart();
+  const entry = cart.find(c => String(c.id) === String(itemId));
+  if (!entry) return;
+  entry.qty = Math.max(1, (Number(entry.qty) || 1) + delta);
+  setSectionCart(cart);
+  hideCartError();
+  renderCartTable();
+  renderCards();
+}
+
+function setCartQty(itemId, rawVal) {
+  const cart = getSectionCart();
+  const entry = cart.find(c => String(c.id) === String(itemId));
+  if (!entry) return;
+  const parsed = parseInt(rawVal, 10);
+  entry.qty = isNaN(parsed) || parsed < 1 ? 1 : parsed;
+  setSectionCart(cart);
+  hideCartError();
+  renderCartTable();
+  renderCards();
+}
+
+function removeCartItem(itemId) {
+  const cart = getSectionCart().filter(c => String(c.id) !== String(itemId));
+  setSectionCart(cart);
+  hideCartError();
+  renderCartTable();
+  renderCards();
+}
+
+function clearCurrentCart(skipConfirm = false) {
+  const cart = getSectionCart();
+  if (cart.length === 0) return;
+  if (!skipConfirm && !confirm('Очистить все позиции из текущей накладной?')) return;
+  setSectionCart([]);
+  hideCartError();
+  renderCartTable();
+  renderCards();
+}
+
+function printWaybillPdf() {
+  hideCartError();
+  const cart = getSectionCart();
+  if (cart.length === 0) {
+    showCartError('Корзина пуста. Добавьте хотя бы одну позицию перед печатью.');
+    return;
+  }
+
+  const recipientEl = document.getElementById('waybillRecipient');
+  const recipient = recipientEl.value.trim();
+  if (!recipient) {
+    showCartError('Укажите <b>Получателя</b> перед печатью накладной.');
+    recipientEl.focus();
+    return;
+  }
+
+  if (typeof pdfMake === 'undefined') {
+    alert('Библиотека печати ещё загружается. Попробуйте через секунду.');
+    return;
+  }
+
+  const docNum = document.getElementById('waybillNumber').value.trim() || '0000';
+  const docDate = document.getElementById('waybillDate').value.trim() || new Date().toLocaleDateString('ru-RU');
+  const sender = document.getElementById('waybillSender').value.trim();
+
+  let totalPieces = 0;
+  const tableBody = [
+    [
+      { text: '№', bold: true, alignment: 'center', fillColor: '#f1f5f9' },
+      { text: 'Артикул', bold: true, fillColor: '#f1f5f9' },
+      { text: 'Наименование', bold: true, fillColor: '#f1f5f9' },
+      { text: 'Кол-во, шт.', bold: true, alignment: 'right', fillColor: '#f1f5f9' }
+    ],
+    ...cart.map((entry, idx) => {
+      const liveItem = findItemById(entry.id);
+      const sku = (liveItem ? liveItem.sku : entry.sku) || '—';
+      const title = (liveItem ? liveItem.title : entry.title) || '';
+      const qty = Math.max(1, Number(entry.qty) || 1);
+      totalPieces += qty;
+      return [
+        { text: String(idx + 1), alignment: 'center' },
+        { text: String(sku) },
+        { text: String(title) },
+        { text: String(qty), bold: true, alignment: 'right' }
+      ];
+    })
+  ];
+
+  const docDef = {
+    pageSize: 'A4',
+    pageMargins: [42, 42, 42, 42],
+    defaultStyle: { fontSize: 10, color: '#0f172a' },
+    content: [
+      {
+        text: `НАКЛАДНАЯ № ${docNum} от ${docDate}`,
+        fontSize: 15,
+        bold: true,
+        alignment: 'center',
+        margin: [0, 0, 0, 8]
+      },
+      {
+        canvas: [{ type: 'line', x1: 0, y1: 0, x2: 511, y2: 0, lineWidth: 1.5 }],
+        margin: [0, 0, 0, 12]
+      },
+      {
+        table: {
+          widths: [95, '*'],
+          body: [
+            [
+              { text: 'Отправитель:', color: '#475569', bold: true, border: [false, false, false, false] },
+              { text: sender, bold: true, border: [false, false, false, false] }
+            ],
+            [
+              { text: 'Получатель:', color: '#475569', bold: true, border: [false, false, false, false] },
+              { text: recipient, bold: true, border: [false, false, false, false] }
+            ]
+          ]
+        },
+        layout: { paddingTop: () => 2, paddingBottom: () => 4, paddingLeft: () => 0, paddingRight: () => 4 },
+        margin: [0, 0, 0, 12]
+      },
+      {
+        table: {
+          headerRows: 1,
+          widths: [32, 85, '*', 75],
+          body: tableBody
+        },
+        layout: {
+          hLineWidth: () => 0.7,
+          vLineWidth: () => 0.7,
+          hLineColor: () => '#475569',
+          vLineColor: () => '#475569',
+          paddingTop: () => 5,
+          paddingBottom: () => 5,
+          paddingLeft: () => 6,
+          paddingRight: () => 6
+        },
+        margin: [0, 0, 0, 10]
+      },
+      {
+        text: `Итого наименований: ${cart.length}     Итого штук: ${totalPieces} шт.`,
+        fontSize: 11,
+        bold: true,
+        alignment: 'right',
+        margin: [0, 2, 0, 6]
+      },
+      {
+        canvas: [{ type: 'line', x1: 0, y1: 0, x2: 511, y2: 0, lineWidth: 1.2 }],
+        margin: [0, 0, 0, 24]
+      },
+      {
+        columns: [
+          {
+            width: '*',
+            stack: [
+              { text: 'Отпустил: ___________________________', bold: true, fontSize: 10.5 },
+              { text: '(подпись / расшифровка)', fontSize: 8, color: '#64748b', margin: [65, 3, 0, 0] }
+            ]
+          },
+          {
+            width: '*',
+            stack: [
+              { text: 'Получил: ___________________________', bold: true, fontSize: 10.5 },
+              { text: '(подпись / расшифровка)', fontSize: 8, color: '#64748b', margin: [60, 3, 0, 0] }
+            ]
+          }
+        ]
+      }
+    ]
+  };
+
+  pdfMake.createPdf(docDef).print();
+}
+
+async function writeOffWaybillStock() {
+  hideCartError();
+  const cart = getSectionCart();
+  if (cart.length === 0) {
+    showCartError('Корзина пуста — нечего списывать.');
+    return;
+  }
+
+  const writeOffBtn = document.getElementById('writeOffWaybillBtn');
+  writeOffBtn.disabled = true;
+  writeOffBtn.textContent = 'Проверка остатков...';
+
+  try {
+    // 1. Запрашиваем свежие остатки из базы перед списанием
+    const ids = cart.map(c => c.id);
+    const { data: freshRows, error: fetchErr } = await db
+      .from('gift_sets')
+      .select('id, sku, title, quantity')
+      .in('id', ids);
+
+    if (fetchErr) throw fetchErr;
+
+    const freshMap = new Map((freshRows || []).map(r => [String(r.id), r]));
+    const shortages = [];
+    let totalPieces = 0;
+
+    for (const entry of cart) {
+      const idStr = String(entry.id);
+      const dbItem = freshMap.get(idStr);
+      const orderQty = Math.max(1, Number(entry.qty) || 1);
+      totalPieces += orderQty;
+
+      if (!dbItem) {
+        shortages.push(`• «${entry.title}» — карточка не найдена в базе.`);
+        continue;
+      }
+
+      const currentStock = Number(dbItem.quantity) || 0;
+      const localItem = findItemById(idStr);
+      if (localItem) localItem.quantity = currentStock;
+
+      if (orderQty > currentStock) {
+        const skuPart = dbItem.sku ? ` (арт. ${dbItem.sku})` : '';
+        shortages.push(`• <b>${escapeHtml(dbItem.title)}</b>${skuPart}: заказано <b>${orderQty} шт.</b>, на складе <b>${currentStock} шт.</b>`);
+      }
+    }
+
+    if (shortages.length > 0) {
+      renderCartTable();
+      renderCards();
+      showCartError(
+        `<b>Списание отменено — недостаточно остатков:</b><br>${shortages.join('<br>')}<br><span style="display:inline-block; margin-top:6px;">Исправьте количество в таблице ниже и повторите списание.</span>`
+      );
+      return;
+    }
+
+    const docNum = document.getElementById('waybillNumber').value.trim() || '0000';
+    if (!confirm(`Списать ${totalPieces} шт. (${cart.length} поз.) по накладной № ${docNum} со склада?`)) {
+      return;
+    }
+
+    writeOffBtn.textContent = 'Списание...';
+
+    // 2. Списываем каждую позицию
+    for (const entry of cart) {
+      const idStr = String(entry.id);
+      const dbItem = freshMap.get(idStr);
+      const newQty = (Number(dbItem.quantity) || 0) - (Math.max(1, Number(entry.qty) || 1));
+
+      const { error: updErr } = await db
+        .from('gift_sets')
+        .update({ quantity: newQty })
+        .eq('id', dbItem.id);
+
+      if (updErr) throw updErr;
+
+      const localItem = findItemById(idStr);
+      if (localItem) localItem.quantity = newQty;
+    }
+
+    clearCurrentCart(true);
+    closeModal('cartModal');
+    renderCards();
+    alert(`✅ Остатки успешно списаны по накладной № ${docNum}.`);
+  } catch (err) {
+    showCartError('Ошибка при списании: ' + escapeHtml(err.message));
+  } finally {
+    writeOffBtn.disabled = false;
+    writeOffBtn.textContent = '✅ Списать со склада';
   }
 }
 
